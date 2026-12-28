@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -21,7 +21,6 @@ jobs:
           export ANDROID_SDK_ROOT=$ANDROID_HOME
           SDKMGR=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
           if [ ! -f "$SDKMGR" ]; then SDKMGR=$(find $ANDROID_HOME -name sdkmanager | head -n 1); fi
-          echo "SDK: $ANDROID_HOME / $SDKMGR"
           yes | $SDKMGR --licenses > /dev/null 2>&1 || true
           $SDKMGR "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1
           echo "sdk.dir=$ANDROID_HOME" > local.properties
