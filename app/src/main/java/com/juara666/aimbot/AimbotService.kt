@@ -27,13 +27,18 @@ class AimbotService : AccessibilityService() {
 
     @Volatile var aimEnabled = true
     @Volatile var autoFire = true
+    @Volatile var fastShoot = false
+
     var fovRadius = 2000f
     var scanStep = 6
     var cellSize = 40
     var gridN = 64
     var minBlobPixels = 4
+
     var fireIntervalMs = 80L
     var tapDurationMs = 80L
+    var fastIntervalMs = 25L
+    var fastTapDurationMs = 30L
     var loopIntervalMs = 33L
 
     private lateinit var wm: WindowManager
@@ -96,29 +101,41 @@ class AimbotService : AccessibilityService() {
 
         val btnAim = Button(this).apply {
             text = "AIM ON"
-            textSize = 11f
+            textSize = 10f
             setOnClickListener {
                 aimEnabled = !aimEnabled
                 text = if (aimEnabled) "AIM ON" else "AIM OFF"
             }
         }
+
         val btnFire = Button(this).apply {
             text = "FIRE ON"
-            textSize = 11f
+            textSize = 10f
             setOnClickListener {
                 autoFire = !autoFire
                 text = if (autoFire) "FIRE ON" else "FIRE OFF"
             }
         }
+
+        val btnFast = Button(this).apply {
+            text = "FAST OFF"
+            textSize = 10f
+            setOnClickListener {
+                fastShoot = !fastShoot
+                text = if (fastShoot) "FAST ON" else "FAST OFF"
+            }
+        }
+
         val btnStop = Button(this).apply {
             text = "STOP"
-            textSize = 11f
+            textSize = 10f
             setOnClickListener { stopEverything() }
         }
 
         row.addView(handle)
         row.addView(btnAim)
         row.addView(btnFire)
+        row.addView(btnFast)
         row.addView(btnStop)
 
         val lp = WindowManager.LayoutParams(
@@ -166,6 +183,7 @@ class AimbotService : AccessibilityService() {
     private fun stopEverything() {
         aimEnabled = false
         autoFire = false
+        fastShoot = false
         try { stopService(Intent(this, CaptureService::class.java)) } catch (_: Throwable) {}
         disableSelf()
     }
@@ -222,7 +240,6 @@ class AimbotService : AccessibilityService() {
                             val g = buf.get(idx + 1).toInt() and 0xFF
                             val b = buf.get(idx + 2).toInt() and 0xFF
 
-                            // Khusus ikan warna hangat (merah/oranye/kuning/emas)
                             val isWarm = (r > 135 && r > b + 35 && g > 25) ||
                                          (r > 170 && g > 130 && b < 100)
 
@@ -268,9 +285,11 @@ class AimbotService : AccessibilityService() {
 
             if (bestX >= 0f && autoFire) {
                 val now = System.currentTimeMillis()
-                if (now - lastFire >= fireIntervalMs && !gestureActive) {
+                val interval = if (fastShoot) fastIntervalMs else fireIntervalMs
+                if (now - lastFire >= interval && !gestureActive) {
                     lastFire = now
-                    tapAsync(bestX, bestY)
+                    val dur = if (fastShoot) fastTapDurationMs else tapDurationMs
+                    tapAsync(bestX, bestY, dur)
                 }
             }
 
@@ -278,6 +297,7 @@ class AimbotService : AccessibilityService() {
                 overlay.targetX = bestX
                 overlay.targetY = bestY
                 overlay.captureOk = CaptureService.ready
+                overlay.fastMode = fastShoot
                 overlay.invalidate()
             }
         } finally {
@@ -285,7 +305,7 @@ class AimbotService : AccessibilityService() {
         }
     }
 
-    private fun tapAsync(x: Float, y: Float) {
+    private fun tapAsync(x: Float, y: Float, durationMs: Long) {
         mainHandler.post {
             if (gestureActive) return@post
             gestureActive = true
@@ -293,7 +313,7 @@ class AimbotService : AccessibilityService() {
                 moveTo(x, y)
                 lineTo(x + 1f, y + 1f)
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0, tapDurationMs)
+            val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
             val g = GestureDescription.Builder().addStroke(stroke).build()
             val cb = object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { gestureActive = false }
@@ -303,7 +323,7 @@ class AimbotService : AccessibilityService() {
             if (!ok) gestureActive = false
             mainHandler.postDelayed({
                 if (gestureActive) gestureActive = false
-            }, tapDurationMs + 80L)
+            }, durationMs + 40L)
         }
     }
 
@@ -328,6 +348,7 @@ class OverlayView @JvmOverloads constructor(
     var targetX = -1f
     var targetY = -1f
     var captureOk = false
+    var fastMode = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: Canvas) {
@@ -347,9 +368,15 @@ class OverlayView @JvmOverloads constructor(
         p.color = if (captureOk) Color.argb(210, 0, 255, 0) else Color.argb(210, 255, 80, 80)
         canvas.drawText(if (captureOk) "CAPTURE OK" else "CAPTURE OFF", 40f, 150f, p)
 
+        if (fastMode) {
+            p.color = Color.argb(230, 255, 215, 0)
+            p.textSize = 24f
+            canvas.drawText("FAST SHOOT", 40f, 190f, p)
+        }
+
         if (targetX >= 0) {
             p.style = Paint.Style.STROKE
-            p.color = Color.WHITE
+            p.color = if (fastMode) Color.YELLOW else Color.WHITE
             p.strokeWidth = 4f
             canvas.drawCircle(targetX, targetY, 30f, p)
             canvas.drawLine(targetX - 40, targetY, targetX + 40, targetY, p)
