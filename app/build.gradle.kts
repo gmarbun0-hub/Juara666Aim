@@ -8,7 +8,7 @@ android {
     defaultConfig {
         applicationId = "com.juara666.aimbot"
         minSdk = 30
-        targetSdk = 33
+        targetSdk = 32
         versionCode = 1
         versionName = "1.0"
     }
