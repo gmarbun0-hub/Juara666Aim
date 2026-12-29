@@ -1,6 +1,5 @@
 package com.juara666.aimbot
 import android.view.ViewGroup
-import kotlin.concurrent.Volatile
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
