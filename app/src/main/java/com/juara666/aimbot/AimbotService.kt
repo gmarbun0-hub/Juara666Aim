@@ -1,4 +1,6 @@
 package com.juara666.aimbot
+import android.view.ViewGroup
+import kotlin.concurrent.Volatile
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -123,8 +125,8 @@ class AimbotService : AccessibilityService() {
         row.addView(btnStop)
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -313,7 +315,7 @@ class AimbotService : AccessibilityService() {
     }
 }
 
-class OverlayView(ctx: Context) : View(ctx) {
+class OverlayView @JvmOverloads constructor(ctx: Context, attrs: android.util.AttributeSet? = null) : View(ctx, attrs) {
     var fovRadius = 320f
     var targetX = -1f
     var targetY = -1f
