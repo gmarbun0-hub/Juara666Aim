@@ -4,59 +4,71 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
-import android.graphics.*
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
-import android.view.WindowManager
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import kotlin.math.hypot
 
 class AimbotService : AccessibilityService() {
-    companion object {
-        var captureCode: Int = 0
-        var captureData: Intent? = null
-    }
+
+    // ---------- tuning ----------
+    @Volatile var aimEnabled = true
+    @Volatile var autoFire = true
+    var fovRadius = 320f
+    var minSat = 0.55f
+    var minVal = 0.60f
+    var scanStep = 3
+    var cellSize = 12
+    var gridN = 64
+    var minBlobPixels = 6
+    var fireIntervalMs = 60L
+    var tapDurationMs = 35L
+    var loopIntervalMs = 33L
 
     private lateinit var wm: WindowManager
     private lateinit var overlay: OverlayView
-    private var projection: MediaProjection? = null
-    private var vdisplay: VirtualDisplay? = null
-    private var reader: ImageReader? = null
+    private var panel: LinearLayout? = null
 
-    var fov        = 320f
-    var aimEnabled = true
-    var autoFire   = true
-    var fireDelay  = 100L
-    var minSat     = 0.50f
-    var minVal     = 0.55f
-    var scanStep   = 6
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val workerThread = HandlerThread("aim-worker").apply { start() }
+    private val worker = Handler(workerThread.looper)
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val counts = IntArray(gridN * gridN)
+    private val sumW = FloatArray(gridN * gridN)
+    private val sumWX = FloatArray(gridN * gridN)
+    private val sumWY = FloatArray(gridN * gridN)
+
+    @Volatile private var gestureActive = false
     private var lastFire = 0L
 
-    private val tick = object : Runnable {
+    private val loop = object : Runnable {
         override fun run() {
-            if (reader == null && captureCode != 0 && captureData != null) {
-                startCapture(captureCode, captureData!!)
-            }
-            if (aimEnabled && reader != null) aim()
-            handler.postDelayed(this, 33)
+            try { doAim() } catch (_: Throwable) {}
+            worker.postDelayed(this, loopIntervalMs)
         }
     }
 
     override fun onServiceConnected() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         setupOverlay()
-        handler.post(tick)
+        setupPanel()
+        worker.post(loop)
     }
 
     private fun setupOverlay() {
-        overlay = OverlayView(this).apply { fovRadius = fov }
+        overlay = OverlayView(this).apply { fovRadius = this@AimbotService.fovRadius }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -69,100 +81,234 @@ class AimbotService : AccessibilityService() {
         wm.addView(overlay, lp)
     }
 
-    fun startCapture(code: Int, data: Intent) {
-        try {
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = mgr.getMediaProjection(code, data) ?: return
-            val m = resources.displayMetrics
-            reader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
-            vdisplay = projection?.createVirtualDisplay(
-                "aim", m.widthPixels, m.heightPixels, m.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader!!.surface, null, handler
-            )
-        } catch (_: Exception) {}
+    private fun setupPanel() {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#88000000"))
+            setPadding(12, 12, 12, 12)
+        }
+
+        val handle = TextView(this).apply {
+            text = "≡"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(24, 8, 24, 8)
+        }
+
+        val btnAim = Button(this).apply {
+            text = "AIM ON"
+            textSize = 11f
+            setOnClickListener {
+                aimEnabled = !aimEnabled
+                text = if (aimEnabled) "AIM ON" else "AIM OFF"
+            }
+        }
+        val btnFire = Button(this).apply {
+            text = "FIRE ON"
+            textSize = 11f
+            setOnClickListener {
+                autoFire = !autoFire
+                text = if (autoFire) "FIRE ON" else "FIRE OFF"
+            }
+        }
+        val btnStop = Button(this).apply {
+            text = "STOP"
+            textSize = 11f
+            setOnClickListener { stopEverything() }
+        }
+
+        row.addView(handle)
+        row.addView(btnAim)
+        row.addView(btnFire)
+        row.addView(btnStop)
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 40
+            y = 220
+        }
+
+        handle.setOnTouchListener(object : View.OnTouchListener {
+            private var startX = 0
+            private var startY = 0
+            private var touchX = 0
+            private var touchY = 0
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        touchX = event.rawX.toInt()
+                        touchY = event.rawY.toInt()
+                        startX = lp.x
+                        startY = lp.y
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = startX + (event.rawX.toInt() - touchX)
+                        lp.y = startY + (event.rawY.toInt() - touchY)
+                        try { wm.updateViewLayout(row, lp) } catch (_: Throwable) {}
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> return true
+                }
+                return false
+            }
+        })
+
+        panel = row
+        wm.addView(row, lp)
     }
 
-    private fun aim() {
-        val img = reader?.acquireLatestImage() ?: return
-        val plane = img.planes[0]
-        val buf = plane.buffer
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride
-        val w = img.width
-        val h = img.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val r2 = fov * fov
-        val cap = buf.capacity()
-        var bestScore = 0f
-        var bestX = -1f
-        var bestY = -1f
+    private fun stopEverything() {
+        aimEnabled = false
+        autoFire = false
+        try { stopService(Intent(this, CaptureService::class.java)) } catch (_: Throwable) {}
+        disableSelf()
+    }
 
-        var y = (cy - fov).toInt().coerceAtLeast(0)
-        val yEnd = (cy + fov).toInt().coerceAtMost(h - 1)
-        while (y < yEnd) {
-            val rowOff = y * rowStride
-            var x = (cx - fov).toInt().coerceAtLeast(0)
-            val xEnd = (cx + fov).toInt().coerceAtMost(w - 1)
-            while (x < xEnd) {
-                val dx = x - cx
-                val dy = y - cy
-                if (dx * dx + dy * dy <= r2) {
-                    val idx = rowOff + x * pixelStride
-                    if (idx + 2 < cap) {
-                        val r = buf.get(idx).toInt() and 0xFF
-                        val g = buf.get(idx + 1).toInt() and 0xFF
-                        val b = buf.get(idx + 2).toInt() and 0xFF
-                        val mx = maxOf(r, g, b).toFloat()
-                        val mn = minOf(r, g, b).toFloat()
-                        val sat = if (mx == 0f) 0f else (mx - mn) / mx
-                        val v = mx / 255f
-                        if (sat >= minSat && v >= minVal) {
-                            val dist = hypot(dx.toFloat(), dy.toFloat())
-                            val score = (sat * v * 1000f) / (dist + 10f)
-                            if (score > bestScore) {
-                                bestScore = score
-                                bestX = x.toFloat()
-                                bestY = y.toFloat()
+    private fun doAim() {
+        val reader = CaptureService.imageReader
+        if (reader == null) {
+            mainHandler.post {
+                overlay.captureOk = false
+                overlay.targetX = -1f
+                overlay.targetY = -1f
+                overlay.invalidate()
+            }
+            return
+        }
+
+        val img = try { reader.acquireLatestImage() } catch (_: Throwable) { null } ?: return
+        try {
+            val plane = img.planes[0]
+            val buf = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            val w = img.width
+            val h = img.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val fov = fovRadius
+            val r2 = fov * fov
+            val cap = buf.capacity()
+
+            val n = gridN * gridN
+            counts.fill(0)
+            sumW.fill(0f)
+            sumWX.fill(0f)
+            sumWY.fill(0f)
+
+            val x0 = (cx - fov).toInt().coerceAtLeast(0)
+            val x1 = (cx + fov).toInt().coerceAtMost(w - 1)
+            val y0 = (cy - fov).toInt().coerceAtLeast(0)
+            val y1 = (cy + fov).toInt().coerceAtMost(h - 1)
+
+            val step = scanStep
+            var y = y0
+            while (y <= y1) {
+                val rowOff = y * rowStride
+                var x = x0
+                while (x <= x1) {
+                    val dx = x - cx
+                    val dy = y - cy
+                    if (dx * dx + dy * dy <= r2) {
+                        val idx = rowOff + x * pixelStride
+                        if (idx + 2 < cap) {
+                            val r = buf.get(idx).toInt() and 0xFF
+                            val g = buf.get(idx + 1).toInt() and 0xFF
+                            val b = buf.get(idx + 2).toInt() and 0xFF
+                            val mx = maxOf(r, maxOf(g, b)).toFloat()
+                            val mn = minOf(r, minOf(g, b)).toFloat()
+                            val sat = if (mx == 0f) 0f else (mx - mn) / mx
+                            val v = mx / 255f
+                            if (sat >= minSat && v >= minVal) {
+                                val gx = (x - x0) / cellSize
+                                val gy = (y - y0) / cellSize
+                                if (gx in 0 until gridN && gy in 0 until gridN) {
+                                    val ci = gy * gridN + gx
+                                    counts[ci]++
+                                    val wgt = sat * v
+                                    sumW[ci] += wgt
+                                    sumWX[ci] += wgt * x
+                                    sumWY[ci] += wgt * y
+                                }
                             }
                         }
                     }
+                    x += step
                 }
-                x += scanStep
+                y += step
             }
-            y += scanStep
-        }
-        img.close()
 
-        if (bestX >= 0 && autoFire) {
-            val now = System.currentTimeMillis()
-            if (now - lastFire >= fireDelay) {
-                lastFire = now
-                tap(bestX, bestY)
+            var bestScore = 0f
+            var bestX = -1f
+            var bestY = -1f
+            for (i in 0 until n) {
+                val c = counts[i]
+                if (c >= minBlobPixels) {
+                    val sw = sumW[i]
+                    if (sw <= 0f) continue
+                    val px = sumWX[i] / sw
+                    val py = sumWY[i] / sw
+                    val dist = hypot(px - cx, py - cy)
+                    val score = sw / (dist + 20f)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestX = px
+                        bestY = py
+                    }
+                }
             }
+
+            if (bestX >= 0f && autoFire) {
+                val now = System.currentTimeMillis()
+                if (now - lastFire >= fireIntervalMs && !gestureActive) {
+                    lastFire = now
+                    tapAsync(bestX, bestY)
+                }
+            }
+
+            mainHandler.post {
+                overlay.targetX = bestX
+                overlay.targetY = bestY
+                overlay.captureOk = CaptureService.ready
+                overlay.invalidate()
+            }
+        } finally {
+            try { img.close() } catch (_: Throwable) {}
         }
-        overlay.targetX = bestX
-        overlay.targetY = bestY
-        overlay.invalidate()
     }
 
-    private fun tap(x: Float, y: Float) {
-        val p = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(p, 0, 40)
-        val g = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(g, null, null)
+    private fun tapAsync(x: Float, y: Float) {
+        mainHandler.post {
+            if (gestureActive) return@post
+            gestureActive = true
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0, tapDurationMs)
+            val g = GestureDescription.Builder().addStroke(stroke).build()
+            val cb = object : GestureDescription.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { gestureActive = false }
+                override fun onCancelled(gestureDescription: GestureDescription?) { gestureActive = false }
+            }
+            val ok = try { dispatchGesture(g, cb, null) } catch (_: Throwable) { false }
+            if (!ok) gestureActive = false
+        }
     }
 
     override fun onAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        vdisplay?.release()
-        reader?.close()
-        projection?.stop()
-        try { wm.removeView(overlay) } catch (_: Exception) {}
+        worker.removeCallbacksAndMessages(null)
+        try { workerThread.quitSafely() } catch (_: Throwable) {}
+        try { if (::wm.isInitialized) wm.removeView(overlay) } catch (_: Throwable) {}
+        try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { stopService(Intent(this, CaptureService::class.java)) } catch (_: Throwable) {}
         super.onDestroy()
     }
 }
@@ -171,23 +317,33 @@ class OverlayView(ctx: Context) : View(ctx) {
     var fovRadius = 320f
     var targetX = -1f
     var targetY = -1f
+    var captureOk = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
+
         p.style = Paint.Style.STROKE
-        p.color = Color.argb(160, 0, 255, 0)
+        p.color = Color.argb(140, 255, 255, 255)
         p.strokeWidth = 3f
         canvas.drawCircle(cx, cy, fovRadius, p)
         canvas.drawLine(cx - 18, cy, cx + 18, cy, p)
         canvas.drawLine(cx, cy - 18, cx, cy + 18, p)
+
+        p.style = Paint.Style.FILL
+        p.textSize = 28f
+        p.color = if (captureOk) Color.argb(210, 0, 255, 0) else Color.argb(210, 255, 80, 80)
+        canvas.drawText(if (captureOk) "CAPTURE OK" else "CAPTURE OFF", 40f, 150f, p)
+
         if (targetX >= 0) {
-            p.color = Color.RED
-            canvas.drawCircle(targetX, targetY, 28f, p)
-            canvas.drawLine(targetX - 36, targetY, targetX + 36, targetY, p)
-            canvas.drawLine(targetX, targetY - 36, targetX, targetY + 36, p)
+            p.style = Paint.Style.STROKE
+            p.color = Color.WHITE
+            p.strokeWidth = 4f
+            canvas.drawCircle(targetX, targetY, 30f, p)
+            canvas.drawLine(targetX - 40, targetY, targetX + 40, targetY, p)
+            canvas.drawLine(targetX, targetY - 40, targetX, targetY + 40, p)
         }
     }
 }
