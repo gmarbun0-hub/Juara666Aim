@@ -28,8 +28,8 @@ class AimbotService : AccessibilityService() {
     @Volatile var aimEnabled = true
     @Volatile var autoFire = true
     var fovRadius = 2000f
-    var scanStep = 3
-    var cellSize = 12
+    var scanStep = 6
+    var cellSize = 40
     var gridN = 64
     var minBlobPixels = 4
     var fireIntervalMs = 80L
