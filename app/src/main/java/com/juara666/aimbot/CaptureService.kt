@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -17,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.WindowManager
 
 class CaptureService : Service() {
 
@@ -59,6 +61,12 @@ class CaptureService : Service() {
         }
     }
 
+    private fun screenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val b = wm.currentWindowMetrics.bounds
+        return b.width() to b.height()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundWithType()
         val code = pendingResultCode
@@ -83,13 +91,11 @@ class CaptureService : Service() {
             mpCallback = cb
             projection = mp
 
-            val dm = resources.displayMetrics
-            val reader = ImageReader.newInstance(
-                dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2
-            )
+            val (w, h) = screenSize()
+            val dpi = resources.displayMetrics.densityDpi
+            val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
             vdisplay = mp.createVirtualDisplay(
-                "aim-capture",
-                dm.widthPixels, dm.heightPixels, dm.densityDpi,
+                "aim-capture", w, h, dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface, null, Handler(Looper.getMainLooper())
             )
@@ -98,6 +104,22 @@ class CaptureService : Service() {
         } catch (_: Throwable) {
             ready = false
             imageReader = null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (ready && projection != null) {
+            try {
+                val (w, h) = screenSize()
+                val dpi = resources.displayMetrics.densityDpi
+                val oldReader = imageReader
+                val newReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                vdisplay?.surface = newReader.surface
+                vdisplay?.resize(w, h, dpi)
+                imageReader = newReader
+                try { oldReader?.close() } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
         }
     }
 

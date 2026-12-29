@@ -1,5 +1,4 @@
 package com.juara666.aimbot
-import android.view.ViewGroup
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -13,9 +12,11 @@ import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -24,18 +25,15 @@ import kotlin.math.hypot
 
 class AimbotService : AccessibilityService() {
 
-    // ---------- tuning ----------
     @Volatile var aimEnabled = true
     @Volatile var autoFire = true
     var fovRadius = 320f
-    var minSat = 0.55f
-    var minVal = 0.60f
     var scanStep = 3
     var cellSize = 12
     var gridN = 64
-    var minBlobPixels = 6
-    var fireIntervalMs = 60L
-    var tapDurationMs = 35L
+    var minBlobPixels = 4
+    var fireIntervalMs = 80L
+    var tapDurationMs = 80L
     var loopIntervalMs = 33L
 
     private lateinit var wm: WindowManager
@@ -71,8 +69,8 @@ class AimbotService : AccessibilityService() {
     private fun setupOverlay() {
         overlay = OverlayView(this).apply { fovRadius = this@AimbotService.fovRadius }
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -223,17 +221,18 @@ class AimbotService : AccessibilityService() {
                             val r = buf.get(idx).toInt() and 0xFF
                             val g = buf.get(idx + 1).toInt() and 0xFF
                             val b = buf.get(idx + 2).toInt() and 0xFF
-                            val mx = maxOf(r, maxOf(g, b)).toFloat()
-                            val mn = minOf(r, minOf(g, b)).toFloat()
-                            val sat = if (mx == 0f) 0f else (mx - mn) / mx
-                            val v = mx / 255f
-                            if (sat >= minSat && v >= minVal) {
+
+                            // Khusus ikan warna hangat (merah/oranye/kuning/emas)
+                            val isWarm = (r > 135 && r > b + 35 && g > 25) ||
+                                         (r > 170 && g > 130 && b < 100)
+
+                            if (isWarm) {
                                 val gx = (x - x0) / cellSize
                                 val gy = (y - y0) / cellSize
                                 if (gx in 0 until gridN && gy in 0 until gridN) {
                                     val ci = gy * gridN + gx
                                     counts[ci]++
-                                    val wgt = sat * v
+                                    val wgt = ((r - b).coerceAtLeast(1)) / 255f
                                     sumW[ci] += wgt
                                     sumWX[ci] += wgt * x
                                     sumWY[ci] += wgt * y
@@ -256,6 +255,7 @@ class AimbotService : AccessibilityService() {
                     if (sw <= 0f) continue
                     val px = sumWX[i] / sw
                     val py = sumWY[i] / sw
+                    if (px < 0f || px > w || py < 0f || py > h) continue
                     val dist = hypot(px - cx, py - cy)
                     val score = sw / (dist + 20f)
                     if (score > bestScore) {
@@ -289,7 +289,10 @@ class AimbotService : AccessibilityService() {
         mainHandler.post {
             if (gestureActive) return@post
             gestureActive = true
-            val path = Path().apply { moveTo(x, y) }
+            val path = Path().apply {
+                moveTo(x, y)
+                lineTo(x + 1f, y + 1f)
+            }
             val stroke = GestureDescription.StrokeDescription(path, 0, tapDurationMs)
             val g = GestureDescription.Builder().addStroke(stroke).build()
             val cb = object : AccessibilityService.GestureResultCallback() {
@@ -298,6 +301,9 @@ class AimbotService : AccessibilityService() {
             }
             val ok = try { dispatchGesture(g, cb, null) } catch (_: Throwable) { false }
             if (!ok) gestureActive = false
+            mainHandler.postDelayed({
+                if (gestureActive) gestureActive = false
+            }, tapDurationMs + 80L)
         }
     }
 
@@ -314,7 +320,10 @@ class AimbotService : AccessibilityService() {
     }
 }
 
-class OverlayView @JvmOverloads constructor(ctx: Context, attrs: android.util.AttributeSet? = null) : View(ctx, attrs) {
+class OverlayView @JvmOverloads constructor(
+    ctx: Context,
+    attrs: AttributeSet? = null
+) : View(ctx, attrs) {
     var fovRadius = 320f
     var targetX = -1f
     var targetY = -1f
