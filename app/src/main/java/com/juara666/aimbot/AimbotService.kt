@@ -27,7 +27,7 @@ class AimbotService : AccessibilityService() {
 
     @Volatile var aimEnabled = true
     @Volatile var autoFire = true
-    var fovRadius = 320f
+    var fovRadius = 2000f
     var scanStep = 3
     var cellSize = 12
     var gridN = 64
@@ -324,7 +324,7 @@ class OverlayView @JvmOverloads constructor(
     ctx: Context,
     attrs: AttributeSet? = null
 ) : View(ctx, attrs) {
-    var fovRadius = 320f
+    var fovRadius = 2000f
     var targetX = -1f
     var targetY = -1f
     var captureOk = false
