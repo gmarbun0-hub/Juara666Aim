@@ -292,7 +292,7 @@ class AimbotService : AccessibilityService() {
             val path = Path().apply { moveTo(x, y) }
             val stroke = GestureDescription.StrokeDescription(path, 0, tapDurationMs)
             val g = GestureDescription.Builder().addStroke(stroke).build()
-            val cb = object : GestureDescription.GestureResultCallback() {
+            val cb = object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { gestureActive = false }
                 override fun onCancelled(gestureDescription: GestureDescription?) { gestureActive = false }
             }
