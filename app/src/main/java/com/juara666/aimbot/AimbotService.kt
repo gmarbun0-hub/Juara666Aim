@@ -85,58 +85,72 @@ class AimbotService : AccessibilityService() {
         wm.addView(overlay, lp)
     }
 
+    private fun smallBtn(label: String, onClick: (Button) -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 9f
+            isAllCaps = false
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.parseColor("#E2E8F0"))
+            minWidth = 0
+            minHeight = 0
+            setPadding(14, 6, 14, 6)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(4, 3, 4, 3) }
+            setOnClickListener { onClick(this) }
+        }
+    }
+
     private fun setupPanel() {
-        val row = LinearLayout(this).apply {
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor("#88000000"))
-            setPadding(12, 12, 12, 12)
+            setPadding(8, 6, 10, 6)
+            gravity = Gravity.CENTER_VERTICAL
         }
 
         val handle = TextView(this).apply {
             text = "≡"
-            textSize = 18f
+            textSize = 20f
             setTextColor(Color.WHITE)
-            setPadding(24, 8, 24, 8)
+            setPadding(18, 12, 18, 12)
         }
 
-        val btnAim = Button(this).apply {
-            text = "AIM ON"
-            textSize = 10f
-            setOnClickListener {
-                aimEnabled = !aimEnabled
-                text = if (aimEnabled) "AIM ON" else "AIM OFF"
-            }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
 
-        val btnFire = Button(this).apply {
-            text = "FIRE ON"
-            textSize = 10f
-            setOnClickListener {
-                autoFire = !autoFire
-                text = if (autoFire) "FIRE ON" else "FIRE OFF"
-            }
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val btnAim = smallBtn("AIM ON") { b ->
+            aimEnabled = !aimEnabled
+            b.text = if (aimEnabled) "AIM ON" else "AIM OFF"
+        }
+        val btnFire = smallBtn("FIRE ON") { b ->
+            autoFire = !autoFire
+            b.text = if (autoFire) "FIRE ON" else "FIRE OFF"
+        }
+        val btnFast = smallBtn("FAST OFF") { b ->
+            fastShoot = !fastShoot
+            b.text = if (fastShoot) "FAST ON" else "FAST OFF"
+        }
+        val btnStop = smallBtn("STOP") { _ -> stopEverything() }.apply {
+            setBackgroundColor(Color.parseColor("#EF4444"))
+            setTextColor(Color.WHITE)
         }
 
-        val btnFast = Button(this).apply {
-            text = "FAST OFF"
-            textSize = 10f
-            setOnClickListener {
-                fastShoot = !fastShoot
-                text = if (fastShoot) "FAST ON" else "FAST OFF"
-            }
-        }
+        row1.addView(btnAim)
+        row1.addView(btnFire)
+        row2.addView(btnFast)
+        row2.addView(btnStop)
+        grid.addView(row1)
+        grid.addView(row2)
 
-        val btnStop = Button(this).apply {
-            text = "STOP"
-            textSize = 10f
-            setOnClickListener { stopEverything() }
-        }
-
-        row.addView(handle)
-        row.addView(btnAim)
-        row.addView(btnFire)
-        row.addView(btnFast)
-        row.addView(btnStop)
+        outer.addView(handle)
+        outer.addView(grid)
 
         val lp = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -147,7 +161,7 @@ class AimbotService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 40
-            y = 220
+            y = 180
         }
 
         handle.setOnTouchListener(object : View.OnTouchListener {
@@ -167,7 +181,7 @@ class AimbotService : AccessibilityService() {
                     MotionEvent.ACTION_MOVE -> {
                         lp.x = startX + (event.rawX.toInt() - touchX)
                         lp.y = startY + (event.rawY.toInt() - touchY)
-                        try { wm.updateViewLayout(row, lp) } catch (_: Throwable) {}
+                        try { wm.updateViewLayout(outer, lp) } catch (_: Throwable) {}
                         return true
                     }
                     MotionEvent.ACTION_UP -> return true
@@ -176,8 +190,8 @@ class AimbotService : AccessibilityService() {
             }
         })
 
-        panel = row
-        wm.addView(row, lp)
+        panel = outer
+        wm.addView(outer, lp)
     }
 
     private fun stopEverything() {
@@ -359,19 +373,24 @@ class OverlayView @JvmOverloads constructor(
         p.style = Paint.Style.STROKE
         p.color = Color.argb(140, 255, 255, 255)
         p.strokeWidth = 3f
-        canvas.drawCircle(cx, cy, fovRadius, p)
-        canvas.drawLine(cx - 18, cy, cx + 18, cy, p)
-        canvas.drawLine(cx, cy - 18, cx, cy + 18, p)
+
+        val maxVisible = minOf(width, height) / 2f
+        if (fovRadius <= maxVisible * 0.95f) {
+            canvas.drawCircle(cx, cy, fovRadius, p)
+        }
+
+        canvas.drawLine(cx - 16, cy, cx + 16, cy, p)
+        canvas.drawLine(cx, cy - 16, cx, cy + 16, p)
 
         p.style = Paint.Style.FILL
-        p.textSize = 28f
+        p.textSize = 26f
         p.color = if (captureOk) Color.argb(210, 0, 255, 0) else Color.argb(210, 255, 80, 80)
         canvas.drawText(if (captureOk) "CAPTURE OK" else "CAPTURE OFF", 40f, 150f, p)
 
         if (fastMode) {
             p.color = Color.argb(230, 255, 215, 0)
-            p.textSize = 24f
-            canvas.drawText("FAST SHOOT", 40f, 190f, p)
+            p.textSize = 22f
+            canvas.drawText("FAST SHOOT", 40f, 186f, p)
         }
 
         if (targetX >= 0) {
