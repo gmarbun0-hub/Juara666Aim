@@ -6,12 +6,14 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -37,15 +39,28 @@ class CaptureService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW)
         )
-        val notif = Notification.Builder(this, CHANNEL)
+        startForegroundWithType()
+    }
+
+    private fun buildNotification(): Notification {
+        return Notification.Builder(this, CHANNEL)
             .setContentTitle("Juara666Aim")
             .setContentText("Screen capture aktif")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .build()
-        startForeground(NOTIF_ID, notif)
+    }
+
+    private fun startForegroundWithType() {
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundWithType()
         val code = pendingResultCode
         val data = pendingData
         if (code != 0 && data != null && !ready) {
@@ -69,7 +84,9 @@ class CaptureService : Service() {
             projection = mp
 
             val dm = resources.displayMetrics
-            val reader = ImageReader.newInstance(dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2)
+            val reader = ImageReader.newInstance(
+                dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2
+            )
             vdisplay = mp.createVirtualDisplay(
                 "aim-capture",
                 dm.widthPixels, dm.heightPixels, dm.densityDpi,
@@ -80,6 +97,7 @@ class CaptureService : Service() {
             ready = true
         } catch (_: Throwable) {
             ready = false
+            imageReader = null
         }
     }
 
