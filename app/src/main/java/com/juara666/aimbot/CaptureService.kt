@@ -41,6 +41,7 @@ class CaptureService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW)
         )
+        // PENTING: Panggil startForeground dengan tipe yang benar di onCreate
         startForegroundWithType()
     }
 
@@ -72,7 +73,10 @@ class CaptureService : Service() {
         val code = pendingResultCode
         val data = pendingData
         if (code != 0 && data != null && !ready) {
-            startProjection(code, data)
+            // Tambahkan sedikit delay agar foreground service benar-benar siap
+            Handler(Looper.getMainLooper()).postDelayed({
+                startProjection(code, data)
+            }, 200)
         }
         return START_STICKY
     }
@@ -87,6 +91,7 @@ class CaptureService : Service() {
                     stopSelf()
                 }
             }
+            // PENTING: Daftarkan callback SEBELUM createVirtualDisplay (wajib di Android 14+)
             mp.registerCallback(cb, Handler(Looper.getMainLooper()))
             mpCallback = cb
             projection = mp
@@ -101,7 +106,7 @@ class CaptureService : Service() {
             )
             imageReader = reader
             ready = true
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             ready = false
             imageReader = null
         }
