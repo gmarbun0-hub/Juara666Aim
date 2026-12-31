@@ -29,6 +29,7 @@ class CaptureService : Service() {
         var pendingData: Intent? = null
         @Volatile var imageReader: ImageReader? = null
         @Volatile var ready = false
+        @Volatile var lost = false
     }
 
     private var projection: MediaProjection? = null
@@ -41,15 +42,15 @@ class CaptureService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW)
         )
-        // PENTING: Panggil startForeground dengan tipe yang benar di onCreate
         startForegroundWithType()
     }
 
     private fun buildNotification(): Notification {
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("Juara666Aim")
-            .setContentText("Screen capture aktif")
+            .setContentText(if (ready) "Screen capture aktif" else "Menunggu capture...")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
             .build()
     }
 
@@ -73,25 +74,28 @@ class CaptureService : Service() {
         val code = pendingResultCode
         val data = pendingData
         if (code != 0 && data != null && !ready) {
-            // Tambahkan sedikit delay agar foreground service benar-benar siap
             Handler(Looper.getMainLooper()).postDelayed({
                 startProjection(code, data)
-            }, 200)
+            }, 300)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startProjection(code: Int, data: Intent) {
         try {
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val mp = mgr.getMediaProjection(code, data) ?: return
+            val mp = mgr.getMediaProjection(code, data) ?: run {
+                lost = true
+                updateNotification()
+                return
+            }
             val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
+                    lost = true
                     releaseViews()
-                    stopSelf()
+                    updateNotification()
                 }
             }
-            // PENTING: Daftarkan callback SEBELUM createVirtualDisplay (wajib di Android 14+)
             mp.registerCallback(cb, Handler(Looper.getMainLooper()))
             mpCallback = cb
             projection = mp
@@ -106,10 +110,23 @@ class CaptureService : Service() {
             )
             imageReader = reader
             ready = true
+            lost = false
+            pendingResultCode = 0
+            pendingData = null
+            updateNotification()
         } catch (e: Throwable) {
             ready = false
             imageReader = null
+            lost = true
+            updateNotification()
         }
+    }
+
+    private fun updateNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification())
+        } catch (_: Throwable) {}
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

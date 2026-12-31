@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -27,7 +28,8 @@ class AimbotService : AccessibilityService() {
 
     @Volatile var aimEnabled = true
     @Volatile var autoFire = true
-    @Volatile var fastShoot = false
+    @Volatile var fastShoot = true
+    @Volatile var multiTarget = false
 
     var fovRadius = 2000f
     var scanStep = 6
@@ -44,6 +46,7 @@ class AimbotService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private lateinit var overlay: OverlayView
     private var panel: LinearLayout? = null
+    private lateinit var prefs: SharedPreferences
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("aim-worker").apply { start() }
@@ -57,6 +60,8 @@ class AimbotService : AccessibilityService() {
     @Volatile private var gestureActive = false
     private var lastFire = 0L
 
+    data class Target(val x: Float, val y: Float, val score: Float)
+
     private val loop = object : Runnable {
         override fun run() {
             try { doAim() } catch (_: Throwable) {}
@@ -66,9 +71,25 @@ class AimbotService : AccessibilityService() {
 
     override fun onServiceConnected() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        prefs = getSharedPreferences("aim", MODE_PRIVATE)
+        aimEnabled = prefs.getBoolean("aim", true)
+        autoFire = prefs.getBoolean("fire", true)
+        fastShoot = prefs.getBoolean("fast", true)
+        multiTarget = prefs.getBoolean("multi", false)
         setupOverlay()
         setupPanel()
         worker.post(loop)
+    }
+
+    private fun savePrefs() {
+        try {
+            prefs.edit()
+                .putBoolean("aim", aimEnabled)
+                .putBoolean("fire", autoFire)
+                .putBoolean("fast", fastShoot)
+                .putBoolean("multi", multiTarget)
+                .apply()
+        } catch (_: Throwable) {}
     }
 
     private fun setupOverlay() {
@@ -85,13 +106,13 @@ class AimbotService : AccessibilityService() {
         wm.addView(overlay, lp)
     }
 
-    private fun smallBtn(label: String, onClick: (Button) -> Unit): Button {
+    private fun smallBtn(label: String, bg: Int, fg: Int, onClick: (Button) -> Unit): Button {
         return Button(this).apply {
             text = label
             textSize = 9f
             isAllCaps = false
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#E2E8F0"))
+            setTextColor(fg)
+            setBackgroundColor(bg)
             minWidth = 0
             minHeight = 0
             setPadding(14, 6, 14, 6)
@@ -118,36 +139,70 @@ class AimbotService : AccessibilityService() {
             setPadding(18, 12, 18, 12)
         }
 
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-        val btnAim = smallBtn("AIM ON") { b ->
+        val bgNormal = Color.parseColor("#E2E8F0")
+        val bgActive = Color.parseColor("#22C55E")
+        val bgOff = Color.parseColor("#E2E8F0")
+        val fgNormal = Color.BLACK
+        val fgActive = Color.WHITE
+
+        val btnAim = smallBtn(if (aimEnabled) "AIM ON" else "AIM OFF",
+            if (aimEnabled) bgActive else bgOff, if (aimEnabled) fgActive else fgNormal) { b ->
             aimEnabled = !aimEnabled
             b.text = if (aimEnabled) "AIM ON" else "AIM OFF"
+            b.setBackgroundColor(if (aimEnabled) bgActive else bgOff)
+            b.setTextColor(if (aimEnabled) fgActive else fgNormal)
+            savePrefs()
         }
-        val btnFire = smallBtn("FIRE ON") { b ->
+
+        val btnFire = smallBtn(if (autoFire) "FIRE ON" else "FIRE OFF",
+            if (autoFire) bgActive else bgOff, if (autoFire) fgActive else fgNormal) { b ->
             autoFire = !autoFire
             b.text = if (autoFire) "FIRE ON" else "FIRE OFF"
+            b.setBackgroundColor(if (autoFire) bgActive else bgOff)
+            b.setTextColor(if (autoFire) fgActive else fgNormal)
+            savePrefs()
         }
-        val btnFast = smallBtn("FAST OFF") { b ->
+
+        val btnFast = smallBtn(if (fastShoot) "FAST ON" else "FAST OFF",
+            if (fastShoot) bgActive else bgOff, if (fastShoot) fgActive else fgNormal) { b ->
             fastShoot = !fastShoot
             b.text = if (fastShoot) "FAST ON" else "FAST OFF"
+            b.setBackgroundColor(if (fastShoot) bgActive else bgOff)
+            b.setTextColor(if (fastShoot) fgActive else fgNormal)
+            savePrefs()
         }
-        val btnStop = smallBtn("STOP") { _ -> stopEverything() }.apply {
-            setBackgroundColor(Color.parseColor("#EF4444"))
-            setTextColor(Color.WHITE)
+
+        val btnMulti = smallBtn(if (multiTarget) "MULTI ON" else "MULTI OFF",
+            if (multiTarget) bgActive else bgOff, if (multiTarget) fgActive else fgNormal) { b ->
+            multiTarget = !multiTarget
+            b.text = if (multiTarget) "MULTI ON" else "MULTI OFF"
+            b.setBackgroundColor(if (multiTarget) bgActive else bgOff)
+            b.setTextColor(if (multiTarget) fgActive else fgNormal)
+            savePrefs()
+        }
+
+        val btnStop = smallBtn("STOP", Color.parseColor("#EF4444"), Color.WHITE) { _ ->
+            stopEverything()
+        }
+
+        val btnRecap = smallBtn("RE-CAP", Color.parseColor("#F59E0B"), Color.WHITE) { _ ->
+            requestRecapture()
         }
 
         row1.addView(btnAim)
         row1.addView(btnFire)
         row2.addView(btnFast)
-        row2.addView(btnStop)
+        row2.addView(btnMulti)
+        row3.addView(btnStop)
+        row3.addView(btnRecap)
         grid.addView(row1)
         grid.addView(row2)
+        grid.addView(row3)
 
         outer.addView(handle)
         outer.addView(grid)
@@ -194,10 +249,21 @@ class AimbotService : AccessibilityService() {
         wm.addView(outer, lp)
     }
 
+    private fun requestRecapture() {
+        try {
+            val i = Intent(this, MainActivity::class.java)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            i.putExtra("auto_capture", true)
+            startActivity(i)
+        } catch (_: Throwable) {}
+    }
+
     private fun stopEverything() {
         aimEnabled = false
         autoFire = false
         fastShoot = false
+        multiTarget = false
+        savePrefs()
         try { stopService(Intent(this, CaptureService::class.java)) } catch (_: Throwable) {}
         disableSelf()
     }
@@ -207,14 +273,25 @@ class AimbotService : AccessibilityService() {
         if (reader == null) {
             mainHandler.post {
                 overlay.captureOk = false
+                overlay.captureLost = CaptureService.lost
                 overlay.targetX = -1f
                 overlay.targetY = -1f
+                overlay.targetCount = 0
                 overlay.invalidate()
             }
             return
         }
 
-        val img = try { reader.acquireLatestImage() } catch (_: Throwable) { null } ?: return
+        val img = try { reader.acquireLatestImage() } catch (_: Throwable) { null }
+        if (img == null) {
+            mainHandler.post {
+                overlay.captureOk = CaptureService.ready
+                overlay.captureLost = CaptureService.lost
+                overlay.invalidate()
+            }
+            return
+        }
+
         try {
             val plane = img.planes[0]
             val buf = plane.buffer
@@ -276,9 +353,7 @@ class AimbotService : AccessibilityService() {
                 y += step
             }
 
-            var bestScore = 0f
-            var bestX = -1f
-            var bestY = -1f
+            val targets = mutableListOf<Target>()
             for (i in 0 until n) {
                 val c = counts[i]
                 if (c >= minBlobPixels) {
@@ -289,29 +364,34 @@ class AimbotService : AccessibilityService() {
                     if (px < 0f || px > w || py < 0f || py > h) continue
                     val dist = hypot(px - cx, py - cy)
                     val score = sw / (dist + 20f)
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestX = px
-                        bestY = py
-                    }
+                    targets.add(Target(px, py, score))
                 }
             }
+            targets.sortByDescending { it.score }
 
-            if (bestX >= 0f && autoFire) {
+            if (autoFire && targets.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 val interval = if (fastShoot) fastIntervalMs else fireIntervalMs
                 if (now - lastFire >= interval && !gestureActive) {
                     lastFire = now
                     val dur = if (fastShoot) fastTapDurationMs else tapDurationMs
-                    tapAsync(bestX, bestY, dur)
+                    if (multiTarget && targets.size > 1) {
+                        multiTapAsync(targets.take(4), dur)
+                    } else {
+                        tapAsync(targets[0].x, targets[0].y, dur)
+                    }
                 }
             }
 
+            val best = targets.firstOrNull()
             mainHandler.post {
-                overlay.targetX = bestX
-                overlay.targetY = bestY
+                overlay.targetX = best?.x ?: -1f
+                overlay.targetY = best?.y ?: -1f
+                overlay.targetCount = targets.size
                 overlay.captureOk = CaptureService.ready
+                overlay.captureLost = CaptureService.lost
                 overlay.fastMode = fastShoot
+                overlay.multiMode = multiTarget
                 overlay.invalidate()
             }
         } finally {
@@ -341,6 +421,30 @@ class AimbotService : AccessibilityService() {
         }
     }
 
+    private fun multiTapAsync(targets: List<Target>, durationMs: Long) {
+        mainHandler.post {
+            if (gestureActive) return@post
+            gestureActive = true
+            val builder = GestureDescription.Builder()
+            for (t in targets) {
+                val path = Path().apply {
+                    moveTo(t.x, t.y)
+                    lineTo(t.x + 1f, t.y + 1f)
+                }
+                builder.addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            }
+            val cb = object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { gestureActive = false }
+                override fun onCancelled(gestureDescription: GestureDescription?) { gestureActive = false }
+            }
+            val ok = try { dispatchGesture(builder.build(), cb, null) } catch (_: Throwable) { false }
+            if (!ok) gestureActive = false
+            mainHandler.postDelayed({
+                if (gestureActive) gestureActive = false
+            }, durationMs + 40L)
+        }
+    }
+
     override fun onAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
@@ -362,7 +466,10 @@ class OverlayView @JvmOverloads constructor(
     var targetX = -1f
     var targetY = -1f
     var captureOk = false
+    var captureLost = false
     var fastMode = false
+    var multiMode = false
+    var targetCount = 0
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: Canvas) {
@@ -384,18 +491,40 @@ class OverlayView @JvmOverloads constructor(
 
         p.style = Paint.Style.FILL
         p.textSize = 26f
-        p.color = if (captureOk) Color.argb(210, 0, 255, 0) else Color.argb(210, 255, 80, 80)
-        canvas.drawText(if (captureOk) "CAPTURE OK" else "CAPTURE OFF", 40f, 150f, p)
+        val statusText = when {
+            captureOk -> "CAPTURE OK"
+            captureLost -> "CAPTURE LOST - TAP RE-CAP"
+            else -> "CAPTURE OFF"
+        }
+        p.color = when {
+            captureOk -> Color.argb(210, 0, 255, 0)
+            captureLost -> Color.argb(210, 255, 200, 0)
+            else -> Color.argb(210, 255, 80, 80)
+        }
+        canvas.drawText(statusText, 40f, 150f, p)
 
+        var ty = 186f
         if (fastMode) {
             p.color = Color.argb(230, 255, 215, 0)
             p.textSize = 22f
-            canvas.drawText("FAST SHOOT", 40f, 186f, p)
+            canvas.drawText("FAST SHOOT", 40f, ty, p)
+            ty += 30f
+        }
+        if (multiMode) {
+            p.color = Color.argb(230, 96, 165, 250)
+            p.textSize = 22f
+            canvas.drawText("MULTI TARGET", 40f, ty, p)
+            ty += 30f
+        }
+        if (targetCount > 0) {
+            p.color = Color.argb(200, 255, 255, 255)
+            p.textSize = 20f
+            canvas.drawText("Targets: $targetCount", 40f, ty, p)
         }
 
         if (targetX >= 0) {
             p.style = Paint.Style.STROKE
-            p.color = if (fastMode) Color.YELLOW else Color.WHITE
+            p.color = if (multiMode) Color.CYAN else if (fastMode) Color.YELLOW else Color.WHITE
             p.strokeWidth = 4f
             canvas.drawCircle(targetX, targetY, 30f, p)
             canvas.drawLine(targetX - 40, targetY, targetX + 40, targetY, p)

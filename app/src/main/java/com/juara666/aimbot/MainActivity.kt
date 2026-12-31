@@ -9,7 +9,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -57,6 +56,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestCapture() {
+        val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(mgr.createScreenCaptureIntent(), REQ_CAP)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -80,7 +84,7 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val sub = TextView(this).apply {
-            text = "Auto-Aim & Auto-Fire Overlay"
+            text = "Auto-Aim, Fast Shoot & Multi Target Overlay"
             textSize = 13f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -120,33 +124,23 @@ class MainActivity : Activity() {
         root.addView(btnAcc)
 
         val btnCap = makeButton("2. IZINKAN SCREEN CAPTURE", Color.parseColor("#0EA5E9"))
-        btnCap.setOnClickListener {
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            startActivityForResult(mgr.createScreenCaptureIntent(), REQ_CAP)
-        }
+        btnCap.setOnClickListener { requestCapture() }
         root.addView(btnCap)
 
         val btnGame = makeButton("3. BUKA GAME TEMBAK IKAN", Color.parseColor("#10B981"))
         btnGame.setOnClickListener {
-            val pkgs = listOf(
-                "com.juara666.app", "com.juara666.fish", "com.juara666.game",
-                "com.juara666", "com.juara666.mobile"
-            )
-            var launched = false
-            for (p in pkgs) {
-                val i = packageManager.getLaunchIntentForPackage(p)
-                if (i != null) { startActivity(i); launched = true; break }
-            }
-            if (!launched) {
-                Toast.makeText(this@MainActivity,
-                    "Buka game manual dari home screen (landscape)",
-                    Toast.LENGTH_LONG).show()
-            }
+            Toast.makeText(this@MainActivity,
+                "Buka game manual dari home screen (posisi miring)",
+                Toast.LENGTH_LONG).show()
+            val i = Intent(Intent.ACTION_MAIN)
+            i.addCategory(Intent.CATEGORY_HOME)
+            i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            startActivity(i)
         }
         root.addView(btnGame)
 
         val hint = TextView(this).apply {
-            text = "Tips: main posisi miring (landscape) biar deteksi ikan maksimal."
+            text = "Tips: main posisi miring biar deteksi maksimal."
             textSize = 12f
             setTextColor(Color.parseColor("#64748B"))
             gravity = Gravity.CENTER
@@ -155,6 +149,10 @@ class MainActivity : Activity() {
         root.addView(hint)
 
         setContentView(root)
+
+        if (intent?.getBooleanExtra("auto_capture", false) == true) {
+            lblCap.postDelayed({ requestCapture() }, 500)
+        }
     }
 
     private fun isAccessibilityOn(): Boolean {
@@ -184,9 +182,10 @@ class MainActivity : Activity() {
         if (requestCode == REQ_CAP && resultCode == RESULT_OK && data != null) {
             CaptureService.pendingResultCode = resultCode
             CaptureService.pendingData = data
+            CaptureService.lost = false
             startForegroundService(Intent(this, CaptureService::class.java))
             Toast.makeText(this, "Capture OK", Toast.LENGTH_LONG).show()
-            lblCap.postDelayed({ refreshStatus() }, 500)
+            lblCap.postDelayed({ refreshStatus() }, 800)
         }
     }
 }
